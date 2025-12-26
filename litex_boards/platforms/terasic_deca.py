@@ -313,6 +313,8 @@ class Platform(AlteraPlatform):
         self.add_platform_command("set_global_assignment -name ENABLE_CONFIGURATION_PINS OFF")
         self.add_platform_command("set_global_assignment -name ENABLE_BOOT_SEL_PIN OFF")
         self.add_platform_command("set_global_assignment -name INTERNAL_FLASH_UPDATE_MODE \"SINGLE IMAGE WITH ERAM\"")
+        # self.add_platform_command("set_global_assignment -name AUTO_RAM_TO_LCELL_CONVERSION ON")
+        self.add_platform_command("set_global_assignment -name ALLOW_ANY_RAM_SIZE_FOR_RECOGNITION ON")
         self.add_platform_command("set_instance_assignment -name DQ_GROUP 9 -from ddram_dqs_p[0] -to ddram_dq[0]")
         self.add_platform_command("set_instance_assignment -name DQ_GROUP 9 -from ddram_dqs_p[0] -to ddram_dq[1]")
         self.add_platform_command("set_instance_assignment -name DQ_GROUP 9 -from ddram_dqs_p[0] -to ddram_dq[2]")
@@ -338,6 +340,6 @@ class Platform(AlteraPlatform):
     def do_finalize(self, fragment):
         AlteraPlatform.do_finalize(self, fragment)
         self.add_period_constraint(self.lookup_request("clk50", loose=True), 1e9/50e6)
-        # Generate PLL clocsk in STA
+        # Generate PLL clocks in STA
         self.toolchain.additional_sdc_commands.insert(0, "derive_pll_clocks -create_base_clocks -use_net_name")
         self.toolchain.additional_sdc_commands.insert(0, "derive_clock_uncertainty")

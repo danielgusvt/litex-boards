@@ -65,7 +65,7 @@ class BaseSoC(SoCCore):
 
         # SoCCore ----------------------------------------------------------------------------------
         # Limit internal SRAM size.
-        kwargs["integrated_sram_size"] = 0x1000
+        kwargs["integrated_sram_size"] = 0xBB8
         # Can only support minimal variant of vexriscv
         if kwargs.get("cpu_type", "vexriscv") == "vexriscv":
             kwargs["cpu_variant"] = "minimal"

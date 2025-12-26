@@ -20,6 +20,8 @@ from litex.soc.integration.soc_core import *
 from litex.soc.integration.builder import *
 from litex.soc.cores.video import VideoDVIPHY
 from litex.soc.cores.led import LedChaser
+from litex.soc.cores.bitbang import I2CMaster
+from litex.soc.cores.gpio import GPIOIn
 
 from liteeth.phy.mii import LiteEthPHYMII
 
@@ -29,7 +31,7 @@ class _CRG(LiteXModule):
     def __init__(self, platform, sys_clk_freq, with_usb_pll=False):
         self.rst     = Signal()
         self.cd_sys  = ClockDomain()
-        self.cd_hdmi = ClockDomain()
+        # self.cd_hdmi = ClockDomain()
         self.cd_usb  = ClockDomain()
 
         # # #
@@ -37,12 +39,15 @@ class _CRG(LiteXModule):
         # Clk / Rst.
         clk50 = platform.request("clk50")
 
+        rst_key1 = platform.request("user_btn", 1)
+
         # PLL
         self.pll = pll = Max10PLL(speedgrade="-6")
-        self.comb += pll.reset.eq(self.rst)
+        self.comb += pll.reset.eq(self.rst | ~rst_key1)
+        # self.comb += pll.reset.eq(self.rst)
         pll.register_clkin(clk50, 50e6)
         pll.create_clkout(self.cd_sys,  sys_clk_freq)
-        pll.create_clkout(self.cd_hdmi, 40e6)
+        # pll.create_clkout(self.cd_hdmi, 40e6)
 
         # USB PLL.
         if with_usb_pll:
@@ -57,7 +62,7 @@ class _CRG(LiteXModule):
 
 class BaseSoC(SoCCore):
     def __init__(self, sys_clk_freq=50e6,
-        with_led_chaser     = True,
+        with_led_chaser     = False,
         with_video_terminal = False,
         with_spi_sdcard     = False,
         with_ethernet       = False,
@@ -127,6 +132,15 @@ class BaseSoC(SoCCore):
             self.leds = LedChaser(
                 pads         = platform.request_all("user_led"),
                 sys_clk_freq = sys_clk_freq)
+        
+        i2c_pads = platform.request("rh_temp_i2c")
+        self.i2c0 = I2CMaster(pads=i2c_pads)
+
+        # self.gpio = GPIOIn(pads=i2c_pads.drdy_n, with_irq=True)
+        # self.gpio = GPIOIn(pads=platform.request("user_btn", 0), with_irq=True)
+        # self.irq.add("gpio", use_loc_if_exists=True)
+
+        
 
 # Build --------------------------------------------------------------------------------------------
 
