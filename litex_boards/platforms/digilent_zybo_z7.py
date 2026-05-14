@@ -100,8 +100,8 @@ _usb_uart_pmod_io = [
     # USB-UART PMOD on JB:
     # - https://store.digilentinc.com/pmod-usbuart-usb-to-uart-interface/
     ("usb_uart", 0,
-        Subsignal("tx", Pins("pmodb:1")),
-        Subsignal("rx", Pins("pmodb:2")),
+        Subsignal("tx", Pins("pmodb:0")),
+        Subsignal("rx", Pins("pmodb:1")),
         IOStandard("LVCMOS33")
     ),
 ]

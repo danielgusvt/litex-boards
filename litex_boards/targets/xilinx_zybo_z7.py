@@ -34,8 +34,10 @@ class _CRG(LiteXModule):
             self.comb   +=  ClockSignal("sys").eq(ClockSignal("ps7"))
             self.comb   +=  ResetSignal("sys").eq(ResetSignal("ps7") | self.rst)
         else:
+            rst_n  = platform.request("user_btn", 0)
+
             self.pll    =   pll = S7PLL(speedgrade=-1)
-            self.comb   +=  pll.reset.eq(self.rst)
+            self.comb   +=  pll.reset.eq(self.rst | rst_n)
             pll.register_clkin(platform.request("clk125"), 125e6)
             pll.create_clkout(self.cd_sys, sys_clk_freq)
             platform.add_false_path_constraints(self.cd_sys.clk, pll.clkin) # Ignore sys_clk to pll.clkin path created by SoC's rst.
