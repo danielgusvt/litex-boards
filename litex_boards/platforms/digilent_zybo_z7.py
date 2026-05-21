@@ -8,6 +8,10 @@
 from litex.build.generic_platform import *
 from litex.build.xilinx import Xilinx7SeriesPlatform, VivadoProgrammer
 
+import os
+import glob
+from xml.etree import ElementTree as ET
+
 # IOs ----------------------------------------------------------------------------------------------
 
 _io = [
@@ -144,9 +148,33 @@ ps7_config_variants = {
         "PCW_UIPARAM_DDR_PARTNO"        : "MT41K256M16 RE-125"
     },
     "original" : {
-        "PCW_UIPARAM_DDR_PARTNO"        : "MT41K128M16 RE-125"
+        "PCW_UIPARAM_DDR_PARTNO"        : "MT41K128M16 RE-125" # Fallback; overridden by the board-file preset below.
     }
 }
+
+def _vivado_board_ddr_config(board_name):
+    # The minimal dicts above only name the DDR part. The PS7 DDR PHY also needs
+    # the per-byte-lane board-delay / DQS-to-clk skew calibration; without it the
+    # generated ps7_init leaves every lane at the default tap and DDR reads are
+    # unreliable. Pull the real calibration from the installed Digilent board file.
+    vivado = os.environ.get("XILINX_VIVADO")
+    if vivado is None:
+        raise OSError("XILINX_VIVADO not set: source Vivado settings64.sh so the "
+            f"{board_name} board-file DDR preset can be read.")
+    presets = sorted(glob.glob(os.path.join(
+        vivado, "data", "boards", "board_files", board_name, "*", "preset.xml")))
+    if not presets:
+        raise FileNotFoundError(
+            f"No {board_name} board-file preset.xml under {vivado}/data/boards/board_files.")
+    config = {}
+    # breakpoint()
+    for p in ET.parse(presets[-1]).getroot().iter(): # presets[-1]: newest board revision.
+        if p.tag.split("}")[-1] != "user_parameter":
+            continue
+        name = p.get("name", "")
+        if name.startswith(("CONFIG.PCW_DDR_", "CONFIG.PCW_UIPARAM_DDR_")):
+            config[name[len("CONFIG."):]] = p.get("value")
+    return config
 
 # Platform -----------------------------------------------------------------------------------------
 
@@ -160,8 +188,20 @@ class Platform(Xilinx7SeriesPlatform):
             "z7-20": "xc7z020-clg400-1",
             "original": "xc7z010-clg400-1"
         }[variant]
-        ps7_config = ps7_config_variants["common"]
+        ps7_config = dict(ps7_config_variants["common"]) # copy: don't mutate the shared module dict.
         ps7_config.update(ps7_config_variants["original" if variant == "original" else "z7"])
+        if variant == "original":
+            ps7_config.update(_vivado_board_ddr_config("zybo"))
+            # Match PetaLinux 2017.4 FSBL on this board: it sets DDR_PLL FBDIV=21
+            # -> DDR3-700 (350 MHz DDR clock), NOT the board-file's nominal 525.
+            # With FSBL's full training (data-eye / read-gate / write-leveling)
+            # the board is rock-solid at 350 MHz (memtester 256 MB x 3 clean).
+            # Vivado's standalone ps7_post_config self-cal does not converge
+            # cleanly at 525 MHz here, so we match the validated operating point.
+            # For maximum fidelity, prefer sourcing the BSP's ps7_init.tcl in
+            # xsdb instead of LiteX's generated one (see project memory).
+            ps7_config["PCW_UIPARAM_DDR_FREQ_MHZ"]          = "350"
+            ps7_config["PCW_UIPARAM_DDR_USE_INTERNAL_VREF"] = "1"
 
         Xilinx7SeriesPlatform.__init__(self, device, _io, _connectors, toolchain=toolchain)
         self.add_extension(_ps7_io)

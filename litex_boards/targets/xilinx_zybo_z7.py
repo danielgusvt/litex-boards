@@ -95,16 +95,24 @@ class BaseSoC(SoCCore):
                 cpu_cls = cpu.CPUS["zynq7000"]
                 zynq    = cpu_cls(self.platform, "standard") # zynq7000 has no variants
                 zynq.set_ps7(name="ps", config = platform.ps7_config)
+                # DDR via S_AXI_GP0: GP is natively 32-bit, so it bypasses the
+                # HP AFI's 32/64-bit width converter (whose default at reset is
+                # 64-bit and is NOT reprogrammed by the PetaLinux BSP ps7_init).
+                # The original read-after-write hazard that motivated HP was a
+                # red herring -- it was actually AXILite2AXI hardcoding
+                # AxCACHE=Bufferable (now fixed in litex/.../axi_full_to_axi_lite.py).
                 axi_S_GP0   = zynq.add_axi_gp_slave(clock_domain = self.crg.cd_sys.name)
                 axi_S_GP1   = zynq.add_axi_gp_slave(clock_domain = self.crg.cd_sys.name)
                 axi_ddr = axi.AXIInterface(data_width=axi_S_GP0.data_width, address_width=axi_S_GP0.address_width, id_width=axi_S_GP0.id_width)
-                map_fct_ddr = lambda sig : sig - 0x4000_0000 + 0x0008_0000
+                # Keep the PS-side base >= 1 MB to avoid the PS-reserved low DDR
+                # (and the SCU/OCM low-address remap); 1 MB into DDR is valid here.
+                map_fct_ddr = lambda sig : sig - 0x4000_0000 + 0x0010_0000
                 self.comb += axi_ddr.connect_mapped(axi_S_GP0, map_fct_ddr)
                 self.bus.add_slave(
                     name="main_ram",slave=axi_ddr,
                     region=SoCRegion(
                         origin=0x4000_0000,
-                        size=0x2000_0000,
+                        size=0x2000_0000 - 0x0010_0000, # cap within 512 MB PS DDR minus the 1 MB base.
                         mode="rwx"
                     )
                 )
