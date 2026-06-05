@@ -22,6 +22,7 @@ from litex.soc.cores.led import LedChaser
 from litex.soc.integration.soc import SoCRegion
 
 from litex.soc.cores import cpu
+from litex.soc.cores.zynq_hp_dma import ZynqHPScratchpadDMA
 # CRG ----------------------------------------------------------------------------------------------
 
 class _CRG(LiteXModule):
@@ -128,6 +129,37 @@ class BaseSoC(SoCCore):
                         linker=False
                     )
                 )
+
+                # Scratchpad DMA on S_AXI_HP0 ---------------------------------------------------
+                # 64-bit AXI3 burst master between PS DDR (HP0) and an on-chip BRAM scratchpad,
+                # to bypass the slow single-beat GP0 CPU path. The scratchpad is exposed as a
+                # fast CPU-visible SRAM region (auto 32<->64 wishbone converter); the DMA's CSRs
+                # (dma_*) drive bulk PS-DDR<->scratchpad copies. HP0 ACLK = sys clock (no CDC).
+                # The HP/AFI is 64-bit at reset and the BSP ps7_init leaves it there, matching
+                # this 64-bit master (a 32-bit master would yield 50% data errors).
+                scratchpad_size = 32 * 1024
+                axi_S_HP0       = zynq.add_axi_hp_slave(clock_domain=self.crg.cd_sys.name)
+                self.hpdma      = ZynqHPScratchpadDMA(scratchpad_size=scratchpad_size)
+                self.comb      += self.hpdma.axi.connect(axi_S_HP0)
+                # Place the scratchpad inside the CPU IO region (>= 0x8000_0000): an uncached
+                # region must be in an IO region, and uncached is what we want -- the BRAM is
+                # hardware-coherent across its two ports and DMA writes bypass any CPU cache.
+                self.bus.add_slave(
+                    name="scratchpad", slave=self.hpdma.bus,
+                    region=SoCRegion(
+                        origin = 0x8000_0000,
+                        size   = scratchpad_size,
+                        mode   = "rwx",
+                        cached = False,
+                    )
+                )
+                # The HP0 master drives *PS-physical* DDR addresses, while the CPU sees PS DDR
+                # through the main_ram alias at 0x4000_0000 (map_fct_ddr above maps it to PS
+                # 0x0010_0000). Export the physical base so the C driver can translate a CPU
+                # main_ram pointer to the physical address the DMA needs:
+                #   phys = cpu_addr - MAIN_RAM_BASE + HP_DMA_DDR_PHYS_BASE
+                self.add_constant("HP_DMA_DDR_PHYS_BASE", 0x0010_0000)
+
                 self.submodules += zynq
             else:
                 #TODO: make config for zybo-z7-10
