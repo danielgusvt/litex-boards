@@ -7,9 +7,12 @@
 
 from litex.build.generic_platform import *
 from litex.build.xilinx import Xilinx7SeriesPlatform, VivadoProgrammer
+from litex.build.generic_programmer import GenericProgrammer
 
 import os
 import glob
+import tempfile
+import subprocess
 from xml.etree import ElementTree as ET
 
 # IOs ----------------------------------------------------------------------------------------------
@@ -176,6 +179,82 @@ def _vivado_board_ddr_config(board_name):
             config[name[len("CONFIG."):]] = p.get("value")
     return config
 
+# Zynq xsdb Programmer -----------------------------------------------------------------------------
+# On Zynq-7000 the PL fabric (where this LiteX SoC + ibex live) can only reach the
+# PS (DDR via GP0, UART via GP1, HP0 DMA) once the PS clocks/DDR/MIO are up AND the
+# PS<->PL level shifters are enabled (SLCR LVL_SHFTR_EN @ 0xF8000900, done by
+# ps7_post_config). That enable is a PS-side action: the PL cannot open the very
+# bridge it would need to reach the PS, so a plain PL-only bitstream load is not
+# enough. xsdb performs it over the ARM debug-access port (DAP), independent of the
+# PL bridge -- exactly as the manual bring-up does.
+#
+# This programmer folds the whole validated sequence into a single `--load`:
+#   source ps7_init.tcl; connect; targets 1; rst; ps7_init; ps7_post_config;
+#   fpga <bitstream>; stop
+# It uses the BSP's ps7_init.tcl (full FSBL-grade DDR training), which is preferred
+# here over LiteX's Vivado-generated ps7 (see the DDR-freq note in Platform below).
+class ZynqXSDBProgrammer(GenericProgrammer):
+    needs_bitreverse = False
+
+    def __init__(self,
+        ps7_init_tcl = "/mnt/Data/pkg/Zybo/project-spec/hw-description/ps7_init.tcl",
+        xsdb         = None,
+        target       = 1,
+        halt_cpu     = True):
+        GenericProgrammer.__init__(self)
+        # Env overrides keep the validated paths out of the way but tweakable.
+        self.ps7_init_tcl = os.path.expanduser(os.environ.get("PS7_INIT_TCL", ps7_init_tcl))
+        self.target       = int(os.environ.get("ZYNQ_XSDB_TARGET", target))
+        # Allow skipping the A9 halt (e.g. if you later want the PS running).
+        self.halt_cpu     = (os.environ.get("ZYNQ_HALT_CPU", "1" if halt_cpu else "0") != "0")
+        self.xsdb         = xsdb or self._find_xsdb()
+
+    @staticmethod
+    def _find_xsdb():
+        # 1) explicit env, 2) $XILINX_VIVADO/bin, 3) PATH, 4) known local install.
+        if os.environ.get("XSDB"):
+            return os.environ["XSDB"]
+        viv = os.environ.get("XILINX_VIVADO")
+        if viv:
+            cand = os.path.join(viv, "bin", "xsdb")
+            if os.path.exists(cand):
+                return cand
+        from shutil import which
+        found = which("xsdb")
+        if found:
+            return found
+        fallback = "/home/daniel/dev/fpga/vivado22/Vivado/2022.2/bin/xsdb"
+        if os.path.exists(fallback):
+            return fallback
+        raise OSError("xsdb not found: set $XSDB or source a Vivado/Vitis settings64.sh")
+
+    def load_bitstream(self, bitstream_file, target="", device=1):
+        if not os.path.exists(self.ps7_init_tcl):
+            raise FileNotFoundError(f"ps7_init.tcl not found: {self.ps7_init_tcl} "
+                "(set $PS7_INIT_TCL to your BSP hw-description copy)")
+        bit = os.path.abspath(bitstream_file)
+        lines = [
+            "source {{{}}}".format(self.ps7_init_tcl),
+            "connect",
+            "targets {}".format(self.target),
+            "rst",
+            "ps7_init",
+            "ps7_post_config",
+            "fpga {{{}}}".format(bit),
+        ]
+        if self.halt_cpu:
+            lines.append("stop")   # park the A9 so it does not contend for PS DDR.
+        lines += ["exit"]
+        script = "\n".join(lines) + "\n"
+        with tempfile.NamedTemporaryFile("w", suffix=".tcl", delete=False) as f:
+            f.write(script)
+            script_path = f.name
+        try:
+            print(f"[ZynqXSDBProgrammer] {self.xsdb} {script_path}\n{script}")
+            self.call([self.xsdb, script_path])
+        finally:
+            os.unlink(script_path)
+
 # Platform -----------------------------------------------------------------------------------------
 
 class Platform(Xilinx7SeriesPlatform):
@@ -211,7 +290,11 @@ class Platform(Xilinx7SeriesPlatform):
         self.ps7_config = ps7_config
 
     def create_programmer(self):
-        return VivadoProgrammer()
+        # Single-command bring-up: ps7_init + post_config + bitstream over xsdb.
+        # Set LITEX_PROG=vivado to fall back to a plain PL-only bitstream load.
+        if os.environ.get("LITEX_PROG", "xsdb") == "vivado":
+            return VivadoProgrammer()
+        return ZynqXSDBProgrammer()
 
     def do_finalize(self, fragment):
         Xilinx7SeriesPlatform.do_finalize(self, fragment)
